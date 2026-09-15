@@ -37,17 +37,51 @@ export interface BrowserMcpAttachConfig {
 /** Fixed launch or attachment choice for one MCP browser provider. */
 export type BrowserMcpConfig = BrowserMcpLaunchConfig | BrowserMcpAttachConfig
 
+/**
+ * Chromium channel names Playwright's server resolves from DevToolsActivePort for
+ * `--cdp-endpoint`, bypassing a literal port or token. Only the Playwright provider
+ * accepts these; Chrome DevTools and Stagehand take URLs only.
+ * ponytail: mirrors the upstream `channelToDefaultUserDataDir` map in
+ * playwright-core (packages/utils/chromiumChannels.ts); a new upstream channel
+ * needs adding here. Upgrade path: derive it from an exported upstream list if one appears.
+ */
+export const CHROMIUM_ENDPOINT_CHANNELS: ReadonlySet<string> = new Set([
+  'chrome', 'chrome-beta', 'chrome-dev', 'chrome-canary',
+  'msedge', 'msedge-beta', 'msedge-dev', 'msedge-canary',
+])
+
+/** Attach endpoint that also admits a Chromium channel name in place of a debugging URL. */
+const channelOrUrlEndpoint = Schema.string().pattern(/^\S+$/u).required()
+
+const launchSettings = Schema.object({
+  mode: Schema.const('launch').required(),
+  headless: Schema.boolean().default(true),
+  executablePath: Schema.string().pattern(/\S/u),
+  toolCallTimeoutMs: Schema.number().min(1),
+})
+
+const urlAttachSettings = Schema.object({
+  mode: Schema.const('attach').required(),
+  endpoint: Schema.string().pattern(/^https?:\/\/[^\s/]+|^wss?:\/\/[^\s/]+/u).required(),
+  toolCallTimeoutMs: Schema.number().min(1),
+})
+
 /** Validate the browser mode before the provider reserves browser use. */
 export const BrowserMcpConfig: Schema<BrowserMcpAttachConfig | (Omit<BrowserMcpLaunchConfig, 'headless'> & { headless?: boolean }), BrowserMcpConfig> = Schema.union([
-  Schema.object({
-    mode: Schema.const('launch').required(),
-    headless: Schema.boolean().default(true),
-    executablePath: Schema.string().pattern(/\S/u),
-    toolCallTimeoutMs: Schema.number().min(1),
-  }),
+  launchSettings, urlAttachSettings,
+])
+
+/**
+ * Playwright's launch-or-attach settings, where an attach endpoint may be a
+ * {@link CHROMIUM_ENDPOINT_CHANNELS} channel name instead of a debugging URL.
+ * The value is shape-checked here and resolved by {@link validateBrowserMcpConfig}
+ * with `{ allowChannelName: true }`.
+ */
+export const PlaywrightBrowserMcpConfig: Schema<BrowserMcpAttachConfig | (Omit<BrowserMcpLaunchConfig, 'headless'> & { headless?: boolean }), BrowserMcpConfig> = Schema.union([
+  launchSettings,
   Schema.object({
     mode: Schema.const('attach').required(),
-    endpoint: Schema.string().pattern(/^https?:\/\/[^\s/]+|^wss?:\/\/[^\s/]+/u).required(),
+    endpoint: channelOrUrlEndpoint,
     toolCallTimeoutMs: Schema.number().min(1),
   }),
 ])
@@ -55,17 +89,20 @@ export const BrowserMcpConfig: Schema<BrowserMcpAttachConfig | (Omit<BrowserMcpL
 /**
  * Reject an invalid debugging endpoint before acquiring provider or browser resources.
  * @param config - schema-validated browser selection.
+ * @param options - `allowChannelName` admits a {@link CHROMIUM_ENDPOINT_CHANNELS} token
+ *   as a Playwright channel-resolved endpoint; omitted or false keeps URLs the only form.
  */
-export function validateBrowserMcpConfig(config: BrowserMcpConfig): void {
+export function validateBrowserMcpConfig(config: BrowserMcpConfig, options: { allowChannelName?: boolean } = {}): void {
   if (config.mode !== 'attach') return
+  if (options.allowChannelName && CHROMIUM_ENDPOINT_CHANNELS.has(config.endpoint)) return
   let endpoint: URL
   try {
     endpoint = new URL(config.endpoint)
   } catch (error) {
-    throw new Error('browser endpoint must be a valid HTTP(S) or WS(S) URL', { cause: error })
+    throw new Error('browser endpoint must be a valid HTTP(S) or WS(S) URL or a supported Chromium channel', { cause: error })
   }
   if (!['http:', 'https:', 'ws:', 'wss:'].includes(endpoint.protocol) || /\s/u.test(config.endpoint)) {
-    throw new Error('browser endpoint must be a valid HTTP(S) or WS(S) URL without whitespace')
+    throw new Error('browser endpoint must be a valid HTTP(S) or WS(S) URL or a supported Chromium channel without whitespace')
   }
 }
 

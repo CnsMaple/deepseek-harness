@@ -20,7 +20,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import { bindScopeParent } from '@deepseek-ai/dsh-scope'
-import { BrowserMcpConfig, mountSessionMcp, validateBrowserMcpConfig } from '../src/mcp.ts'
+import { BrowserMcpConfig, mountSessionMcp, PlaywrightBrowserMcpConfig, validateBrowserMcpConfig } from '../src/mcp.ts'
 
 const fixture = fileURLToPath(new URL('./mcp-fixture.mjs', import.meta.url))
 const roots: string[] = []
@@ -137,6 +137,22 @@ it('requires a browser mode and validates launch and attachment settings', () =>
   }
   for (const endpoint of ['http://localhost:bad/path', 'http://localhost trailing-junk', 'file:///tmp/browser', 'http://localhost/ ']) {
     expect(() => { validateBrowserMcpConfig({ mode: 'attach', endpoint }) }).toThrow('browser endpoint')
+  }
+})
+
+it('gates Chromium channel names on the Playwright config and validator option only', () => {
+  // Only the Playwright schema admits a channel token; the default config stays URL-only.
+  expect(PlaywrightBrowserMcpConfig({ mode: 'attach', endpoint: 'chrome' })).toMatchObject({ mode: 'attach', endpoint: 'chrome' })
+  expect(() => BrowserMcpConfig({ mode: 'attach', endpoint: 'chrome' } as never)).toThrow()
+  for (const channel of ['chrome', 'msedge-beta']) {
+    // The default validator keeps rejecting channel names; only allowChannelName admits them.
+    expect(() => { validateBrowserMcpConfig({ mode: 'attach', endpoint: channel }) }).toThrow('browser endpoint')
+    expect(() => { validateBrowserMcpConfig({ mode: 'attach', endpoint: channel }, { allowChannelName: true }) }).not.toThrow()
+  }
+  // A channel token is exact: a URL still validates, and an unknown or padded token still fails.
+  expect(() => { validateBrowserMcpConfig({ mode: 'attach', endpoint: 'http://127.0.0.1:9222' }, { allowChannelName: true }) }).not.toThrow()
+  for (const invalid of ['not-a-channel', 'chrome ', 'chrom']) {
+    expect(() => { validateBrowserMcpConfig({ mode: 'attach', endpoint: invalid }, { allowChannelName: true }) }).toThrow('browser endpoint')
   }
 })
 

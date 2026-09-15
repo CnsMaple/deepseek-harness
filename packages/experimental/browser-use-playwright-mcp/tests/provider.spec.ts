@@ -37,3 +37,15 @@ it('rejects malformed endpoints before mounting any browser resources', () => {
   expect(() => { Provider.apply(new Context(), Provider.Config({ mode: 'attach', endpoint: 'http://localhost:bad/path' })) }).toThrow('browser endpoint')
   expect(mountSessionMcp).not.toHaveBeenCalled()
 })
+
+it('forwards a Chromium channel name to --cdp-endpoint and reserves the attach', () => {
+  Provider.apply(new Context(), Provider.Config({ mode: 'attach', endpoint: 'chrome' }))
+  const options = vi.mocked(mountSessionMcp).mock.calls[0]![1]
+  expect(options.exclusive).toBe(true)
+  expect(options.args.slice(1)).toEqual(['--browser', 'chromium', '--cdp-endpoint', 'chrome'])
+})
+
+it('rejects an unknown channel before mounting any browser resources', () => {
+  expect(() => { Provider.apply(new Context(), Provider.Config({ mode: 'attach', endpoint: 'not-a-channel' })) }).toThrow('browser endpoint')
+  expect(mountSessionMcp).not.toHaveBeenCalled()
+})
